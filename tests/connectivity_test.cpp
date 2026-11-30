@@ -1,106 +1,342 @@
 
 #include "connectivity.hpp"
 
-#include <iostream>
-#include <vector>
 #include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+bool checkEqual(float a, float b)
+{
+    return std::fabs(a - b) < 1e-5f;
+}
+
+void require(bool condition, const char* message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+template <typename Function>
+void expectException(Function function, const char* message)
+{
+    bool thrown = false;
+
+    try
+    {
+        function();
+    }
+    catch (const std::exception&)
+    {
+        thrown = true;
+    }
+
+    require(thrown, message);
+}
 
 int main()
 {
-    // Define five connections between four neurons.
-    std::vector<snn::SynapticConnection> connections =
+    try
     {
-        {0, 1, 0.5f},
-        {0, 3, 0.8f},
-        {1, 2, 0.4f},
-        {2, 1, 0.7f},
-        {3, 0, 0.9f}
-    };
+        constexpr std::size_t neuron_count = 4;
 
-    const std::size_t neuron_count = 4;
+        // 1. CPU CSR-to-CSC conversion and weight mapping.
+        const std::vector<snn::SynapticConnection> cpu_connections =
+        {
+            {0, 1, 0.5f},
+            {0, 3, 0.8f},
+            {1, 2, 0.4f},
+            {2, 1, 0.7f},
+            {3, 0, 0.9f}
+        };
 
-    // Build CSR.
-    snn::CSRConnectivity csr =
-        snn::buildCSR(neuron_count, connections);
+        const auto csr =
+            snn::buildCSR(neuron_count, cpu_connections);
 
-    // Convert CSR to CSC.
-    snn::ConnectivityMapping result =
-        snn::convertCSRtoCSC(csr, neuron_count);
+        const auto mapping =
+            snn::convertCSRtoCSC(csr, neuron_count);
 
-    const snn::CSCConnectivity& csc = result.csc;
+        const auto& csc = mapping.csc;
 
-    std::cout << "CSR Connectivity\n";
+        require(
+            csr.row_offsets ==
+                std::vector<std::size_t>{0, 2, 3, 4, 5},
+            "CSR offsets incorrect.");
 
-    for (auto value : csr.row_offsets)
-        std::cout << value << " ";
+        require(
+            csr.column_indices ==
+                std::vector<snn::NeuronId>{1, 3, 2, 1, 0},
+            "CSR connection indices incorrect.");
 
-    std::cout << "\n";
+        require(
+            csc.column_offsets ==
+                std::vector<std::size_t>{0, 1, 3, 4, 5},
+            "CSC offsets incorrect.");
 
-    for (auto value : csr.column_indices)
-        std::cout << value << " ";
+        require(
+            csc.row_indices ==
+                std::vector<snn::NeuronId>{3, 0, 2, 1, 0},
+            "CSC connection indices incorrect.");
 
-    std::cout << "\n";
+        require(
+            mapping.csc_to_csr ==
+                std::vector<std::size_t>{4, 0, 3, 2, 1},
+            "CSC-to-CSR mapping incorrect.");
 
-    std::cout << "\nCSC Connectivity\n";
+        for (std::size_t i = 0; i < csc.weights.size(); ++i)
+        {
+            const std::size_t csr_index =
+                mapping.csc_to_csr[i];
 
-    for (auto value : csc.column_offsets)
-        std::cout << value << " ";
+            require(
+                csr_index < csr.weights.size(),
+                "CSC-to-CSR mapping out of bounds.");
 
-    std::cout << "\n";
+            require(
+                checkEqual(csc.weights[i], csr.weights[csr_index]),
+                "CSR-CSC weight synchronization failed.");
+        }
 
-    for (auto value : csc.row_indices)
-        std::cout << value << " ";
+        std::cout
+            << "CPU CSR-to-CSC conversion and weight mapping: PASS\n";
 
-    std::cout << "\n";
+        // 2. Direct CSR construction and weight validation.
+        const std::vector<snn::SynapticConnection> connections =
+        {
+            {0, 1, 0.5f},
+            {0, 2, 1.5f},
+            {2, 1, 2.0f},
+            {3, 0, 4.0f}
+        };
 
-    std::cout << "\nCSC-to-CSR Mapping\n";
+        const auto csr2 =
+            snn::buildCSR(neuron_count, connections);
 
-    for (auto value : result.csc_to_csr)
-        std::cout << value << " ";
+        require(
+            csr2.row_offsets ==
+                std::vector<std::size_t>{0, 2, 2, 3, 4},
+            "CSR offsets incorrect.");
 
-    std::cout << "\n";
+        require(
+            csr2.column_indices ==
+                std::vector<snn::NeuronId>{1, 2, 1, 0},
+            "CSR connection indices incorrect.");
 
-    // Expected CSR structure.
-    const std::vector<std::size_t> expected_csr_offsets =
-        {0, 2, 3, 4, 5};
+        const std::vector<float> expected_csr_weights =
+            {0.5f, 1.5f, 2.0f, 4.0f};
 
-    const std::vector<snn::NeuronId> expected_csr_columns =
-        {1, 3, 2, 1, 0};
+        for (std::size_t i = 0; i < expected_csr_weights.size(); ++i)
+        {
+            require(
+                checkEqual(csr2.weights[i], expected_csr_weights[i]),
+                "CSR weights incorrect.");
+        }
 
-    // Expected CSC structure.
-    const std::vector<std::size_t> expected_csc_offsets =
-        {0, 1, 3, 4, 5};
+        require(csr2.neuron_count() == neuron_count,
+                "CSR neuron count incorrect.");
 
-    const std::vector<snn::NeuronId> expected_csc_rows =
-        {3, 0, 2, 1, 0};
+        require(csr2.connection_count() == connections.size(),
+                "CSR connection count incorrect.");
 
-    const std::vector<std::size_t> expected_mapping =
-        {4, 0, 3, 2, 1};
+        std::cout << "CSR construction and validation: PASS\n";
 
-    if (csr.row_offsets != expected_csr_offsets ||
-        csr.column_indices != expected_csr_columns ||
-        csc.column_offsets != expected_csc_offsets ||
-        csc.row_indices != expected_csc_rows ||
-        result.csc_to_csr != expected_mapping)
+        // 3. Direct CSC construction.
+        const auto direct_csc =
+            snn::buildCSC(neuron_count, connections);
+
+        require(
+            direct_csc.column_offsets ==
+                std::vector<std::size_t>{0, 1, 3, 4, 4},
+            "Direct CSC offsets incorrect.");
+
+        require(
+            direct_csc.row_indices ==
+                std::vector<snn::NeuronId>{3, 0, 2, 0},
+            "Direct CSC indices incorrect.");
+
+        const std::vector<float> expected_csc_weights =
+            {4.0f, 0.5f, 2.0f, 1.5f};
+
+        for (std::size_t i = 0; i < expected_csc_weights.size(); ++i)
+        {
+            require(
+                checkEqual(direct_csc.weights[i],
+                           expected_csc_weights[i]),
+                "Direct CSC weights incorrect.");
+        }
+
+        require(direct_csc.neuron_count() == neuron_count,
+                "CSC neuron count incorrect.");
+
+        require(direct_csc.connection_count() == connections.size(),
+                "CSC connection count incorrect.");
+
+        // Verify direct CSC agrees with CSR-to-CSC conversion.
+        const auto mapping2 =
+            snn::convertCSRtoCSC(csr2, neuron_count);
+
+        require(
+            direct_csc.column_offsets ==
+                mapping2.csc.column_offsets,
+            "Direct CSC and converted CSC offsets differ.");
+
+        require(
+            direct_csc.row_indices ==
+                mapping2.csc.row_indices,
+            "Direct CSC and converted CSC indices differ.");
+
+        for (std::size_t i = 0; i < direct_csc.weights.size(); ++i)
+        {
+            require(
+                checkEqual(
+                    direct_csc.weights[i],
+                    mapping2.csc.weights[i]
+                ),
+                "Direct CSC and converted CSC weights differ.");
+        }
+
+        std::cout << "Direct CSC construction and validation: PASS\n";
+
+        // 4. Active spike processing.
+        const std::vector<snn::SpikeEvent> active_spikes =
+        {
+            {0, 0},
+            {2, 0}
+        };
+
+        std::vector<float> currents(neuron_count, 0.0f);
+
+        snn::processActiveSpikes(
+            csr2,
+            active_spikes,
+            currents
+        );
+
+        const std::vector<float> expected_currents =
+            {0.0f, 2.5f, 1.5f, 0.0f};
+
+        for (std::size_t i = 0; i < neuron_count; ++i)
+        {
+            require(
+                checkEqual(currents[i], expected_currents[i]),
+                "Synaptic current mismatch.");
+        }
+
+        std::cout << "Active spike processing: PASS\n";
+
+        // 5. Empty connectivity.
+        const std::vector<snn::SynapticConnection> empty_connections;
+
+        const auto empty_csr =
+            snn::buildCSR(neuron_count, empty_connections);
+
+        const auto empty_csc =
+            snn::buildCSC(neuron_count, empty_connections);
+
+        require(
+            empty_csr.row_offsets ==
+                std::vector<std::size_t>{0, 0, 0, 0, 0},
+            "Empty CSR offsets incorrect.");
+
+        require(
+            empty_csc.column_offsets ==
+                std::vector<std::size_t>{0, 0, 0, 0, 0},
+            "Empty CSC offsets incorrect.");
+
+        require(empty_csr.connection_count() == 0,
+                "Empty CSR should contain no connections.");
+
+        require(empty_csc.connection_count() == 0,
+                "Empty CSC should contain no connections.");
+
+        require(empty_csc.weights.empty(),
+                "Empty CSC weights should be empty.");
+
+        const auto empty_mapping =
+            snn::convertCSRtoCSC(empty_csr, neuron_count);
+
+        require(empty_mapping.csc_to_csr.empty(),
+                "Empty CSC mapping should be empty.");
+
+        std::cout << "Empty connectivity: PASS\n";
+
+        // 6. Invalid neuron IDs.
+        const std::vector<snn::SynapticConnection> invalid_connections =
+        {
+            {0, neuron_count, 1.0f}
+        };
+
+        expectException(
+            [&]()
+            {
+                snn::buildCSR(neuron_count, invalid_connections);
+            },
+            "CSR accepted an invalid neuron ID.");
+
+        expectException(
+            [&]()
+            {
+                snn::buildCSC(neuron_count, invalid_connections);
+            },
+            "CSC accepted an invalid neuron ID.");
+
+        std::cout << "Invalid neuron ID validation: PASS\n";
+
+        // 7. Invalid synaptic weights.
+        const std::vector<snn::SynapticConnection> invalid_weights =
+        {
+            {0, 1, std::numeric_limits<float>::quiet_NaN()}
+        };
+
+        expectException(
+            [&]()
+            {
+                snn::buildCSR(neuron_count, invalid_weights);
+            },
+            "CSR accepted a NaN weight.");
+
+        expectException(
+            [&]()
+            {
+                snn::buildCSC(neuron_count, invalid_weights);
+            },
+            "CSC accepted a NaN weight.");
+
+        std::cout << "Invalid weight validation: PASS\n";
+
+        // 8. Invalid active spike.
+        const std::vector<snn::SpikeEvent> invalid_spikes =
+        {
+            {neuron_count, 0}
+        };
+
+        std::vector<float> test_currents(
+            neuron_count, 0.0f
+        );
+
+        expectException(
+            [&]()
+            {
+                snn::processActiveSpikes(
+                    csr2,
+                    invalid_spikes,
+                    test_currents
+                );
+            },
+            "Active spike processing accepted an invalid neuron ID.");
+
+        std::cout << "Invalid active spike validation: PASS\n";
+
+        std::cout << "\nOVERALL RESULT: PASS\n";
+    }
+    catch (const std::exception& error)
     {
-        std::cerr << "TEST FAILED: Connectivity structure mismatch.\n";
+        std::cerr << "\nTEST FAILED: "
+                  << error.what() << '\n';
+
         return 1;
     }
-
-    // Verify that every CSC weight matches its CSR weight.
-    for (std::size_t i = 0; i < csc.weights.size(); ++i)
-    {
-        if (std::fabs(
-                csc.weights[i] -
-                csr.weights[result.csc_to_csr[i]]
-            ) > 1e-6f)
-        {
-            std::cerr << "TEST FAILED: Weight mapping mismatch.\n";
-            return 1;
-        }
-    }
-
-    std::cout << "\nTEST PASSED\n";
 
     return 0;
 }
