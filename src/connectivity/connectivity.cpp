@@ -1,4 +1,4 @@
-
+﻿
 #include "connectivity.hpp"
 
 #include <algorithm>
@@ -7,6 +7,25 @@
 
 namespace snn
 {
+std::size_t CSRConnectivity::neuron_count() const
+{
+    return row_offsets.empty() ? 0 : (row_offsets.size() - 1);
+}
+
+std::size_t CSRConnectivity::connection_count() const
+{
+    return weights.size();
+}
+
+std::size_t CSCConnectivity::neuron_count() const
+{
+    return column_offsets.empty() ? 0 : (column_offsets.size() - 1);
+}
+
+std::size_t CSCConnectivity::connection_count() const
+{
+    return weights.size();
+}
     CSRConnectivity buildCSR(
         std::size_t neuron_count,
         const std::vector<SynapticConnection>& connections)
@@ -17,7 +36,7 @@ namespace snn
         for (const auto& connection : sorted_connections)
         {
             if (connection.source >= neuron_count ||
-                connection.destination >= neuron_count)
+                connection.target >= neuron_count)
             {
                 throw std::invalid_argument(
                     "Connection contains an invalid neuron ID."
@@ -42,7 +61,7 @@ namespace snn
                 if (first.source != second.source)
                     return first.source < second.source;
 
-                return first.destination < second.destination;
+                return first.target < second.target;
             }
         );
 
@@ -65,7 +84,7 @@ namespace snn
         // Store destinations and weights.
         for (const auto& connection : sorted_connections)
         {
-            csr.column_indices.push_back(connection.destination);
+            csr.column_indices.push_back(connection.target);
             csr.weights.push_back(connection.weight);
         }
 
@@ -160,3 +179,5 @@ namespace snn
         return result;
     }
 }
+
+
