@@ -6,3 +6,12 @@
 build/
 .vs/
 .vscode/
+# Downloaded real-world datasets
+real_data/
+
+# Temporary testing files
+compile_log.txt
+compiler_check.cpp
+
+# Executables
+*.exe
