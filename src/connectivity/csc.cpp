@@ -1,9 +1,9 @@
-#include "connectivity.hpp"
+﻿#include "connectivity.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 #include <numeric>
+#include <stdexcept>
 
 namespace snn
 {
@@ -53,34 +53,14 @@ namespace snn
             });
 
         csc.row_indices.reserve(connections.size());
-        csc.csc_to_csr.reserve(connections.size());
-
-        // CSR order is the original input order after sorting by source.
-        std::vector<std::size_t> csr_order(connections.size());
-        std::iota(csr_order.begin(), csr_order.end(), 0);
-
-        std::stable_sort(
-            csr_order.begin(),
-            csr_order.end(),
-            [&](std::size_t a, std::size_t b)
-            {
-                return connections[a].source <
-                       connections[b].source;
-            });
-
-        // Map each original connection to its CSR position.
-        std::vector<std::size_t> original_to_csr(connections.size());
-
-        for (std::size_t i = 0; i < csr_order.size(); ++i)
-            original_to_csr[csr_order[i]] = i;
+        csc.weights.reserve(connections.size());
 
         for (const auto original_index : sorted_indices)
         {
             csc.row_indices.push_back(
                 connections[original_index].source);
-
-            csc.csc_to_csr.push_back(
-                original_to_csr[original_index]);
+            csc.weights.push_back(
+                connections[original_index].weight);
         }
 
         return csc;
