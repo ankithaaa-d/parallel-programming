@@ -7,6 +7,7 @@
 
 namespace snn
 {
+#ifndef SNN_SKIP_DUPLICATE_BUILD_CSR
     CSRConnectivity buildCSR(
         std::size_t neuron_count,
         const std::vector<SynapticConnection>& connections)
@@ -17,7 +18,7 @@ namespace snn
         for (const auto& connection : sorted_connections)
         {
             if (connection.source >= neuron_count ||
-                connection.destination >= neuron_count)
+                connection.target >= neuron_count)
             {
                 throw std::invalid_argument(
                     "Connection contains an invalid neuron ID."
@@ -42,7 +43,7 @@ namespace snn
                 if (first.source != second.source)
                     return first.source < second.source;
 
-                return first.destination < second.destination;
+                return first.target < second.target;
             }
         );
 
@@ -65,12 +66,14 @@ namespace snn
         // Store destinations and weights.
         for (const auto& connection : sorted_connections)
         {
-            csr.column_indices.push_back(connection.destination);
+            csr.column_indices.push_back(connection.target);
             csr.weights.push_back(connection.weight);
         }
 
         return csr;
     }
+
+#endif
 
     ConnectivityMapping convertCSRtoCSC(
         const CSRConnectivity& csr,

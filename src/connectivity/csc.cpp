@@ -53,7 +53,7 @@ namespace snn
             });
 
         csc.row_indices.reserve(connections.size());
-        csc.csc_to_csr.reserve(connections.size());
+        csc.weights.reserve(connections.size());
 
         // CSR order is the original input order after sorting by source.
         std::vector<std::size_t> csr_order(connections.size());
@@ -79,8 +79,7 @@ namespace snn
             csc.row_indices.push_back(
                 connections[original_index].source);
 
-            csc.csc_to_csr.push_back(
-                original_to_csr[original_index]);
+            csc.weights.push_back(connections[original_index].weight);
         }
 
         return csc;

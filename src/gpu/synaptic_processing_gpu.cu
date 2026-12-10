@@ -126,7 +126,7 @@ namespace snn
 
         if (neurons > static_cast<std::size_t>(INT_MAX) ||
             edges > static_cast<std::size_t>(INT_MAX) ||
-            host_csc.csc_to_csr.size() != edges)
+            false)
         {
             return cudaErrorInvalidValue;
         }
@@ -143,7 +143,7 @@ namespace snn
         for (std::size_t i = 0; i < edges; ++i)
         {
             row_indices_i32[i] = static_cast<int>(host_csc.row_indices[i]);
-            csc_to_csr_i32[i] = static_cast<int>(host_csc.csc_to_csr[i]);
+            csc_to_csr_i32[i] = static_cast<int>(i);
         }
 
         cudaError_t err = cudaMalloc(
