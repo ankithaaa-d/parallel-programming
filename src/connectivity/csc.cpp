@@ -1,4 +1,5 @@
-﻿#include "connectivity.hpp"
+﻿
+#include "connectivity.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,6 @@ namespace snn
         const std::vector<SynapticConnection>& connections)
     {
         CSCConnectivity csc;
-
         csc.column_offsets.assign(neuron_count + 1, 0);
 
         std::vector<std::size_t> sorted_indices(connections.size());
@@ -32,16 +32,22 @@ namespace snn
         {
             if (connection.source >= neuron_count ||
                 connection.target >= neuron_count)
+            {
                 throw std::invalid_argument("Invalid neuron ID.");
+            }
 
             if (!std::isfinite(connection.weight))
+            {
                 throw std::invalid_argument("Invalid synaptic weight.");
+            }
 
             ++csc.column_offsets[connection.target + 1];
         }
 
         for (std::size_t i = 1; i <= neuron_count; ++i)
+        {
             csc.column_offsets[i] += csc.column_offsets[i - 1];
+        }
 
         std::stable_sort(
             sorted_indices.begin(),
@@ -59,6 +65,7 @@ namespace snn
         {
             csc.row_indices.push_back(
                 connections[original_index].source);
+
             csc.weights.push_back(
                 connections[original_index].weight);
         }

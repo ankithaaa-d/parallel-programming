@@ -9,12 +9,14 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+#include <chrono>
+#include <numeric>
 
 int main()
 {
     try
     {
-        // 1. Load CRCNS Area 17 recording.
+        // 1. Load CRCNS Area 18 recording.
         const std::filesystem::path dataset_directory =
             "real_data/crcns_pvc3_cat_recordings/"
             "crcns_pvc3_cat_recordings/"
@@ -35,8 +37,7 @@ int main()
             );
         }
 
-        // 2. Convert recorded spikes using the dataset's
-        //    10-microsecond timestamp precision.
+        // 2. Convert recorded spikes using 10-microsecond precision.
         const double simulation_step_seconds = 0.00001;
 
         std::vector<snn::SpikeEvent> events =
@@ -86,113 +87,172 @@ int main()
             1.0f    // Maximum weight
         };
 
-        snn::STDPState state =
-            snn::createSTDPState(neuron_count);
-
         const std::vector<float> initial_weights =
             csr.weights;
 
-        // 5. Process events in chronological order.
-        //
-        // The STDP function decays traces by the dt supplied
-        // on each call. Therefore, pass the elapsed time
-        // since the previous event timestep, not a fixed
-        // timestep for every event group.
-        //
-        // Multiple spikes from the same neuron in one
-        // timestep are counted and represented as one
-        // spike for this timestep because the current
-        // STDP implementation accepts unique neuron IDs.
+        // 5. CPU benchmark configuration.
+        const std::size_t benchmark_runs = 15;
 
-        std::size_t event_index = 0;
+        std::vector<double> execution_times_ms;
+        execution_times_ms.reserve(benchmark_runs);
+
         std::size_t duplicate_events_collapsed = 0;
 
-        bool first_event_group = true;
-        std::size_t previous_step = 0;
-
-        while (event_index < events.size())
+        // Every run starts with identical weights and fresh traces.
+        for (std::size_t run = 0;
+             run < benchmark_runs;
+             ++run)
         {
-            const std::size_t current_step =
-                events[event_index].time_step;
+            csr.weights = initial_weights;
 
-            std::vector<snn::NeuronId> spiking_neurons;
+            snn::STDPState state =
+                snn::createSTDPState(neuron_count);
 
-            while (event_index < events.size() &&
-                   events[event_index].time_step == current_step)
+            std::size_t event_index = 0;
+            std::size_t run_duplicates = 0;
+
+            bool first_event_group = true;
+            std::size_t previous_step = 0;
+
+            const auto cpu_start =
+                std::chrono::steady_clock::now();
+
+            // Replay recorded events in chronological order.
+            while (event_index < events.size())
             {
-                const snn::NeuronId neuron_id =
-                    events[event_index].neuron_id;
+                const std::size_t current_step =
+                    events[event_index].time_step;
 
-                if (spiking_neurons.empty() ||
-                    spiking_neurons.back() != neuron_id)
+                std::vector<snn::NeuronId> spiking_neurons;
+
+                while (event_index < events.size() &&
+                       events[event_index].time_step == current_step)
                 {
-                    spiking_neurons.push_back(neuron_id);
+                    const snn::NeuronId neuron_id =
+                        events[event_index].neuron_id;
+
+                    if (spiking_neurons.empty() ||
+                        spiking_neurons.back() != neuron_id)
+                    {
+                        spiking_neurons.push_back(neuron_id);
+                    }
+                    else
+                    {
+                        ++run_duplicates;
+                    }
+
+                    ++event_index;
+                }
+
+                // Calculate elapsed time since previous event group.
+                double elapsed_seconds;
+
+                if (first_event_group)
+                {
+                    elapsed_seconds =
+                        static_cast<double>(current_step) *
+                        simulation_step_seconds;
+
+                    first_event_group = false;
                 }
                 else
                 {
-                    ++duplicate_events_collapsed;
+                    if (current_step < previous_step)
+                    {
+                        throw std::runtime_error(
+                            "Spike events are not chronologically sorted."
+                        );
+                    }
+
+                    elapsed_seconds =
+                        static_cast<double>(
+                            current_step - previous_step
+                        ) * simulation_step_seconds;
                 }
 
-                ++event_index;
-            }
-
-            // Events are sorted by timestep and then neuron ID.
-            // Calculate elapsed time since the previous group.
-            double elapsed_seconds;
-
-            if (first_event_group)
-            {
-                // Traces start at zero, so the initial interval
-                // cannot change their values.
-                elapsed_seconds =
-                    static_cast<double>(current_step) *
-                    simulation_step_seconds;
-
-                first_event_group = false;
-            }
-            else
-            {
-                if (current_step < previous_step)
+                if (elapsed_seconds <= 0.0)
                 {
                     throw std::runtime_error(
-                        "Spike events are not chronologically sorted."
+                        "Non-positive elapsed time between spike groups."
                     );
                 }
 
-                elapsed_seconds =
-                    static_cast<double>(
-                        current_step - previous_step
-                    ) * simulation_step_seconds;
-            }
-
-            // The STDP function requires a positive timestep.
-            // If two consecutive groups somehow have the same
-            // timestep, this indicates an unexpected grouping issue.
-            if (elapsed_seconds <= 0.0)
-            {
-                throw std::runtime_error(
-                    "Non-positive elapsed time between spike groups."
+                snn::applyPairBasedTraceSTDP(
+                    csr,
+                    mapping,
+                    spiking_neurons,
+                    parameters,
+                    static_cast<float>(elapsed_seconds),
+                    state
                 );
+
+                previous_step = current_step;
             }
 
-            snn::applyPairBasedTraceSTDP(
-                csr,
-                mapping,
-                spiking_neurons,
-                parameters,
-                static_cast<float>(elapsed_seconds),
-                state
-            );
+            const auto cpu_end =
+                std::chrono::steady_clock::now();
 
-            previous_step = current_step;
+            const double cpu_execution_time_ms =
+                std::chrono::duration<double, std::milli>(
+                    cpu_end - cpu_start
+                ).count();
+
+            execution_times_ms.push_back(cpu_execution_time_ms);
+
+            duplicate_events_collapsed = run_duplicates;
+
+            std::cout << "Run "
+                      << (run + 1)
+                      << ": "
+                      << cpu_execution_time_ms
+                      << " ms\n";
         }
 
-        // 6. Validate learned weights and count changes.
+        // 6. Calculate benchmark statistics.
+        const double average_time_ms =
+            std::accumulate(
+                execution_times_ms.begin(),
+                execution_times_ms.end(),
+                0.0
+            ) / benchmark_runs;
+
+        const double minimum_time_ms =
+            *std::min_element(
+                execution_times_ms.begin(),
+                execution_times_ms.end()
+            );
+
+        const double maximum_time_ms =
+            *std::max_element(
+                execution_times_ms.begin(),
+                execution_times_ms.end()
+            );
+
+        double squared_difference_sum = 0.0;
+
+        for (double time_ms : execution_times_ms)
+        {
+            const double difference =
+                time_ms - average_time_ms;
+
+            squared_difference_sum +=
+                difference * difference;
+        }
+
+        // Population standard deviation across all 15 runs.
+        const double standard_deviation_ms =
+            std::sqrt(
+                squared_difference_sum / benchmark_runs
+            );
+
+        // 7. Validate learned weights from the final run.
         std::size_t increased_weights = 0;
         std::size_t decreased_weights = 0;
         std::size_t unchanged_weights = 0;
 
-        for (std::size_t i = 0; i < csr.weights.size(); ++i)
+        for (std::size_t i = 0;
+             i < csr.weights.size();
+             ++i)
         {
             const float weight = csr.weights[i];
 
@@ -219,7 +279,7 @@ int main()
             }
         }
 
-        // 7. Validate CSR-CSC weight synchronization.
+        // 8. Validate CSR-CSC weight synchronization.
         for (std::size_t i = 0;
              i < mapping.csc.weights.size();
              ++i)
@@ -238,9 +298,10 @@ int main()
             }
         }
 
-        // 8. Report experiment results.
-        std::cout << "CRCNS REAL-DATA STDP EXPERIMENT\n";
-        std::cout << "-------------------------------\n";
+        // 9. Report experiment and benchmark results.
+        std::cout << "\n";
+        std::cout << "CRCNS REAL-DATA STDP CPU BENCHMARK\n";
+        std::cout << "----------------------------------\n";
 
         std::cout << "Dataset: CRCNS PVC-3 Area 17\n";
         std::cout << "Neurons: "
@@ -259,7 +320,29 @@ int main()
         std::cout << "Synaptic connections: "
                   << csr.weights.size() << '\n';
 
-        std::cout << "\nWeight change summary:\n";
+        std::cout << "Benchmark repetitions: "
+                  << benchmark_runs << '\n';
+
+        std::cout << "\nCPU Benchmark Statistics:\n";
+
+        std::cout << "Average execution time: "
+                  << average_time_ms
+                  << " ms\n";
+
+        std::cout << "Minimum execution time: "
+                  << minimum_time_ms
+                  << " ms\n";
+
+        std::cout << "Maximum execution time: "
+                  << maximum_time_ms
+                  << " ms\n";
+
+        std::cout << "Standard deviation: "
+                  << standard_deviation_ms
+                  << " ms\n";
+
+        std::cout << "\nWeight change summary (final run):\n";
+
         std::cout << "Increased weights: "
                   << increased_weights << '\n';
 
@@ -269,10 +352,8 @@ int main()
         std::cout << "Unchanged weights: "
                   << unchanged_weights << '\n';
 
-        std::cout << "\nLearned weights:\n";
+        std::cout << "\nLearned weights (final run):\n";
 
-        // CSR is sorted by source and destination.
-        // Use CSR arrays to report the correct connections.
         for (std::size_t source = 0;
              source < neuron_count;
              ++source)
@@ -299,7 +380,7 @@ int main()
 
         std::cout << "\nCSR-CSC synchronization: PASSED\n";
         std::cout << "Weight bounds validation: PASSED\n";
-        std::cout << "Real-data STDP experiment: PASSED\n";
+        std::cout << "15-run CPU benchmark: PASSED\n";
     }
     catch (const std::exception& error)
     {
