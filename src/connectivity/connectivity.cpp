@@ -1,12 +1,32 @@
-
 #include "connectivity.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <vector>
 
 namespace snn
 {
+    std::size_t CSRConnectivity::neuron_count() const
+    {
+        return row_offsets.empty() ? 0 : row_offsets.size() - 1;
+    }
+
+    std::size_t CSRConnectivity::connection_count() const
+    {
+        return weights.size();
+    }
+
+    std::size_t CSCConnectivity::neuron_count() const
+    {
+        return column_offsets.empty() ? 0 : column_offsets.size() - 1;
+    }
+
+    std::size_t CSCConnectivity::connection_count() const
+    {
+        return weights.size();
+    }
+
 #ifndef SNN_SKIP_DUPLICATE_BUILD_CSR
     CSRConnectivity buildCSR(
         std::size_t neuron_count,
@@ -14,7 +34,6 @@ namespace snn
     {
         std::vector<SynapticConnection> sorted_connections = connections;
 
-        // Validate connections.
         for (const auto& connection : sorted_connections)
         {
             if (connection.source >= neuron_count ||
@@ -33,7 +52,6 @@ namespace snn
             }
         }
 
-        // Sort by source neuron, then destination neuron.
         std::sort(
             sorted_connections.begin(),
             sorted_connections.end(),
@@ -48,22 +66,18 @@ namespace snn
         );
 
         CSRConnectivity csr;
-
         csr.row_offsets.assign(neuron_count + 1, 0);
 
-        // Count outgoing connections for each neuron.
         for (const auto& connection : sorted_connections)
         {
             ++csr.row_offsets[connection.source + 1];
         }
 
-        // Calculate cumulative row offsets.
         for (std::size_t i = 1; i <= neuron_count; ++i)
         {
             csr.row_offsets[i] += csr.row_offsets[i - 1];
         }
 
-        // Store destinations and weights.
         for (const auto& connection : sorted_connections)
         {
             csr.column_indices.push_back(connection.target);
@@ -72,7 +86,6 @@ namespace snn
 
         return csr;
     }
-
 #endif
 
     ConnectivityMapping convertCSRtoCSC(
@@ -87,19 +100,15 @@ namespace snn
             csr.row_offsets.front() != 0 ||
             csr.row_offsets.back() != nnz)
         {
-            throw std::invalid_argument(
-                "Invalid CSR structure."
-            );
+            throw std::invalid_argument("Invalid CSR structure.");
         }
 
         for (std::size_t row = 0; row < neuron_count; ++row)
         {
             if (csr.row_offsets[row] > csr.row_offsets[row + 1])
-            {
                 throw std::invalid_argument(
-                    "CSR row offsets must be non-decreasing."
+                    "CSR offsets must be non-decreasing."
                 );
-            }
         }
 
         for (std::size_t i = 0; i < nnz; ++i)
@@ -108,13 +117,12 @@ namespace snn
                 !std::isfinite(csr.weights[i]))
             {
                 throw std::invalid_argument(
-                    "Invalid CSR column index or weight."
+                    "Invalid CSR index or weight."
                 );
             }
         }
 
         ConnectivityMapping result;
-
         CSCConnectivity& csc = result.csc;
 
         csc.column_offsets.assign(neuron_count + 1, 0);
@@ -122,26 +130,19 @@ namespace snn
         csc.weights.resize(nnz);
         result.csc_to_csr.resize(nnz);
 
-        // Count incoming connections for each destination.
         for (NeuronId destination : csr.column_indices)
         {
             ++csc.column_offsets[destination + 1];
         }
 
-        // Calculate cumulative column offsets.
         for (std::size_t i = 1; i <= neuron_count; ++i)
         {
             csc.column_offsets[i] += csc.column_offsets[i - 1];
         }
 
-        // Temporary positions used while filling CSC.
-        std::vector<std::size_t> next_position =
-            csc.column_offsets;
+        std::vector<std::size_t> next_position = csc.column_offsets;
 
-        // Traverse CSR and fill CSC.
-        for (NeuronId source = 0;
-             source < neuron_count;
-             ++source)
+        for (NeuronId source = 0; source < neuron_count; ++source)
         {
             for (std::size_t csr_index = csr.row_offsets[source];
                  csr_index < csr.row_offsets[source + 1];
@@ -155,7 +156,6 @@ namespace snn
 
                 csc.row_indices[csc_index] = source;
                 csc.weights[csc_index] = csr.weights[csr_index];
-
                 result.csc_to_csr[csc_index] = csr_index;
             }
         }
