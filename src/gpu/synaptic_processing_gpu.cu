@@ -1,4 +1,4 @@
-﻿#include "synaptic_events.hpp"
+#include "synaptic_events.hpp"
 
 #include <climits>
 #include <stdexcept>
@@ -117,67 +117,36 @@ namespace snn
         dev_csr.connection_count = 0;
     }
 
-cudaError_t uploadCSCToDevice(const CSCConnectivity& host_csc, DeviceCSC& dev_csc)
-{
-    freeDeviceCSC(dev_csc);
-
-    const std::size_t neurons = host_csc.neuron_count();
-    const std::size_t edges = host_csc.connection_count();
-
-    if (neurons > static_cast<std::size_t>(INT_MAX) ||
-        edges > static_cast<std::size_t>(INT_MAX))
-    {
-        return cudaErrorInvalidValue;
-    }
-
-    dev_csc.neuron_count = static_cast<int>(neurons);
-    dev_csc.connection_count = static_cast<int>(edges);
-
-    std::vector<int> col_offsets_i32(host_csc.column_offsets.size());
-    for (std::size_t i = 0; i < host_csc.column_offsets.size(); ++i)
-        col_offsets_i32[i] = static_cast<int>(host_csc.column_offsets[i]);
-
-    std::vector<int> row_indices_i32(edges);
-    std::vector<int> csc_to_csr_i32(edges, 0);
-    for (std::size_t i = 0; i < edges; ++i)
-    {
-        row_indices_i32[i] = static_cast<int>(host_csc.row_indices[i]);
-    }
-
-    cudaError_t err = cudaMalloc(
-        reinterpret_cast<void**>(&dev_csc.d_column_offsets),
-        col_offsets_i32.size() * sizeof(int));
-    if (err != cudaSuccess)
+    cudaError_t uploadCSCToDevice(const CSCConnectivity& host_csc, DeviceCSC& dev_csc)
     {
         freeDeviceCSC(dev_csc);
-        return err;
-    }
 
-    err = cudaMemcpy(
-        dev_csc.d_column_offsets,
-        col_offsets_i32.data(),
-        col_offsets_i32.size() * sizeof(int),
-        cudaMemcpyHostToDevice);
-    if (err != cudaSuccess)
-    {
-        freeDeviceCSC(dev_csc);
-        return err;
-    }
+        const std::size_t neurons = host_csc.neuron_count();
+        const std::size_t edges = host_csc.connection_count();
 
-    if (edges > 0)
-    {
-        err = cudaMalloc(
-            reinterpret_cast<void**>(&dev_csc.d_row_indices),
-            edges * sizeof(int));
-        if (err != cudaSuccess)
+        if (neurons > static_cast<std::size_t>(INT_MAX) ||
+            edges > static_cast<std::size_t>(INT_MAX))
         {
-            freeDeviceCSC(dev_csc);
-            return err;
+            return cudaErrorInvalidValue;
         }
 
-        err = cudaMalloc(
-            reinterpret_cast<void**>(&dev_csc.d_csc_to_csr),
-            edges * sizeof(int));
+        dev_csc.neuron_count = static_cast<int>(neurons);
+        dev_csc.connection_count = static_cast<int>(edges);
+
+        std::vector<int> col_offsets_i32(host_csc.column_offsets.size());
+        for (std::size_t i = 0; i < host_csc.column_offsets.size(); ++i)
+            col_offsets_i32[i] = static_cast<int>(host_csc.column_offsets[i]);
+
+        std::vector<int> row_indices_i32(edges);
+        std::vector<int> csc_to_csr_i32(edges, 0);
+        for (std::size_t i = 0; i < edges; ++i)
+        {
+            row_indices_i32[i] = static_cast<int>(host_csc.row_indices[i]);
+        }
+
+        cudaError_t err = cudaMalloc(
+            reinterpret_cast<void**>(&dev_csc.d_column_offsets),
+            col_offsets_i32.size() * sizeof(int));
         if (err != cudaSuccess)
         {
             freeDeviceCSC(dev_csc);
@@ -185,9 +154,9 @@ cudaError_t uploadCSCToDevice(const CSCConnectivity& host_csc, DeviceCSC& dev_cs
         }
 
         err = cudaMemcpy(
-            dev_csc.d_row_indices,
-            row_indices_i32.data(),
-            edges * sizeof(int),
+            dev_csc.d_column_offsets,
+            col_offsets_i32.data(),
+            col_offsets_i32.size() * sizeof(int),
             cudaMemcpyHostToDevice);
         if (err != cudaSuccess)
         {
@@ -195,20 +164,51 @@ cudaError_t uploadCSCToDevice(const CSCConnectivity& host_csc, DeviceCSC& dev_cs
             return err;
         }
 
-        err = cudaMemcpy(
-            dev_csc.d_csc_to_csr,
-            csc_to_csr_i32.data(),
-            edges * sizeof(int),
-            cudaMemcpyHostToDevice);
-        if (err != cudaSuccess)
+        if (edges > 0)
         {
-            freeDeviceCSC(dev_csc);
-            return err;
+            err = cudaMalloc(
+                reinterpret_cast<void**>(&dev_csc.d_row_indices),
+                edges * sizeof(int));
+            if (err != cudaSuccess)
+            {
+                freeDeviceCSC(dev_csc);
+                return err;
+            }
+
+            err = cudaMalloc(
+                reinterpret_cast<void**>(&dev_csc.d_csc_to_csr),
+                edges * sizeof(int));
+            if (err != cudaSuccess)
+            {
+                freeDeviceCSC(dev_csc);
+                return err;
+            }
+
+            err = cudaMemcpy(
+                dev_csc.d_row_indices,
+                row_indices_i32.data(),
+                edges * sizeof(int),
+                cudaMemcpyHostToDevice);
+            if (err != cudaSuccess)
+            {
+                freeDeviceCSC(dev_csc);
+                return err;
+            }
+
+            err = cudaMemcpy(
+                dev_csc.d_csc_to_csr,
+                csc_to_csr_i32.data(),
+                edges * sizeof(int),
+                cudaMemcpyHostToDevice);
+            if (err != cudaSuccess)
+            {
+                freeDeviceCSC(dev_csc);
+                return err;
+            }
         }
+
+        return cudaSuccess;
     }
-
-    return cudaSuccess;
-}
 
     void freeDeviceCSC(DeviceCSC& dev_csc)
     {

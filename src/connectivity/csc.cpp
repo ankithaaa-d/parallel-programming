@@ -1,4 +1,3 @@
-﻿
 #include "connectivity.hpp"
 
 #include <algorithm>

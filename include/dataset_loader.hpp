@@ -40,7 +40,7 @@ namespace snn
     );
         // Convert recorded spike timestamps into simulation events.
     std::vector<SpikeEvent> convertDatasetToSpikeEvents(
-        const RealDataset& dataset,
+        RealDataset& dataset,
         double simulation_step_seconds
     );
 

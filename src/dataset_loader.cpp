@@ -3,6 +3,9 @@
 #include "network_simulator.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <iostream>
+#include <queue>
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
@@ -123,6 +126,7 @@ namespace snn
         }
 
         // Keep files in predictable filename order.
+        std::cerr << "stage2_loop_done_sort_start\n";
         std::sort(
             dataset.neurons.begin(),
             dataset.neurons.end(),
@@ -143,7 +147,7 @@ namespace snn
         return dataset;
     }
         std::vector<SpikeEvent> convertDatasetToSpikeEvents(
-        const RealDataset& dataset,
+        RealDataset& dataset,
         double simulation_step_seconds
     )
     {
@@ -155,42 +159,106 @@ namespace snn
             );
         }
 
-        std::vector<SpikeEvent> events;
-
-        for (std::size_t neuron_id = 0;
-             neuron_id < dataset.neurons.size();
-             ++neuron_id)
+        std::size_t total_spikes = 0;
+        for (const auto& neuron : dataset.neurons)
         {
-            for (const std::int64_t timestamp :
-                 dataset.neurons[neuron_id].timestamps)
-            {
-                const std::size_t time_step =
-                    timestampToTimeStep(
-                        timestamp,
-                        simulation_step_seconds
-                    );
+            total_spikes += neuron.timestamps.size();
+        }
 
-                events.push_back({
-                    neuron_id,
-                    time_step
-                });
+        constexpr std::uint64_t kNeuronMask = (1ULL << 20) - 1ULL;
+        const std::size_t num_neurons = dataset.neurons.size();
+
+        std::vector<std::uint64_t> packed_events;
+        if (total_spikes > 0)
+        {
+            try
+            {
+                packed_events.reserve(total_spikes);
+            }
+            catch (const std::bad_alloc&)
+            {
             }
         }
 
-        std::sort(
-            events.begin(),
-            events.end(),
-            [](const SpikeEvent& a, const SpikeEvent& b)
+        for (std::size_t neuron_id = 0; neuron_id < num_neurons; ++neuron_id)
+        {
+            if (static_cast<std::uint64_t>(neuron_id) > kNeuronMask)
             {
-                if (a.time_step != b.time_step)
-                {
-                    return a.time_step < b.time_step;
-                }
-
-                return a.neuron_id < b.neuron_id;
+                throw std::overflow_error("neuron_id exceeds 20-bit packed sort range.");
             }
-        );
 
+            auto& ts = dataset.neurons[neuron_id].timestamps;
+            for (const std::int64_t timestamp : ts)
+            {
+                const std::size_t time_step =
+                    timestampToTimeStep(timestamp, simulation_step_seconds);
+                const std::uint64_t key =
+                    (static_cast<std::uint64_t>(time_step) << 20) |
+                    static_cast<std::uint64_t>(neuron_id);
+                packed_events.push_back(key);
+            }
+            std::vector<std::int64_t>().swap(ts);
+        }
+
+        std::sort(packed_events.begin(), packed_events.end());
+
+        const char* tmp_path = "snn_events_stream.bin";
+        std::FILE* out = std::fopen(tmp_path, "wb");
+        if (!out)
+        {
+            throw std::runtime_error("Failed to open temporary spike event file.");
+        }
+
+        const std::size_t count = packed_events.size();
+        const std::size_t written =
+            count > 0 ? std::fwrite(packed_events.data(), sizeof(std::uint64_t), count, out) : 0;
+        std::fclose(out);
+        std::vector<std::uint64_t>().swap(packed_events);
+
+        if (written != count)
+        {
+            std::remove(tmp_path);
+            throw std::runtime_error("Failed to write spike events to temporary file.");
+        }
+
+        std::FILE* in = std::fopen(tmp_path, "rb");
+        if (!in)
+        {
+            std::remove(tmp_path);
+            throw std::runtime_error("Failed to open temporary spike event file for reading.");
+        }
+
+        std::vector<SpikeEvent> events;
+        constexpr std::size_t kChunk = 65536;
+        std::vector<std::uint64_t> buf(kChunk);
+
+        try
+        {
+            while (true)
+            {
+                const std::size_t got = std::fread(buf.data(), sizeof(std::uint64_t), kChunk, in);
+                if (got == 0)
+                {
+                    break;
+                }
+                for (std::size_t i = 0; i < got; ++i)
+                {
+                    const std::uint64_t key = buf[i];
+                    const std::size_t time_step = static_cast<std::size_t>(key >> 20);
+                    const std::size_t neuron_id = static_cast<std::size_t>(key & kNeuronMask);
+                    events.push_back({neuron_id, time_step});
+                }
+            }
+        }
+        catch (...)
+        {
+            std::fclose(in);
+            std::remove(tmp_path);
+            throw;
+        }
+
+        std::fclose(in);
+        std::remove(tmp_path);
         return events;
     }
 

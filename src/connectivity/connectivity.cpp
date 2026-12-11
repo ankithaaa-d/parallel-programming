@@ -1,4 +1,3 @@
-
 #include "connectivity.hpp"
 
 #include <algorithm>
@@ -28,6 +27,7 @@ namespace snn
         return weights.size();
     }
 
+#ifndef SNN_SKIP_DUPLICATE_BUILD_CSR
     CSRConnectivity buildCSR(
         std::size_t neuron_count,
         const std::vector<SynapticConnection>& connections)
@@ -86,6 +86,7 @@ namespace snn
 
         return csr;
     }
+#endif
 
     ConnectivityMapping convertCSRtoCSC(
         const CSRConnectivity& csr,
